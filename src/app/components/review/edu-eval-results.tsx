@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Download, GraduationCap, RefreshCw } from "lucide-react";
 import { apiFetchAuth } from "../../../utils/supabase-client";
 
@@ -18,6 +18,7 @@ interface EduResponse {
 }
 
 interface EduData {
+  round: "1" | "2";
   title: string;
   questions: EduQuestion[];
   comment_question: { desc: string };
@@ -48,30 +49,42 @@ function downloadCsv(data: EduData) {
   URL.revokeObjectURL(a.href);
 }
 
-// Results of the Discord /교육평가 survey, shown inside the PIN-gated peer review tab
 export function EduEvalResults() {
+  return (
+    <>
+      <EduRoundResults key="2" round="2" />
+      <EduRoundResults key="1" round="1" />
+    </>
+  );
+}
+
+function EduRoundResults({ round }: { round: EduData["round"] }) {
+  const title = `KHUX 4기 교육 만족도 조사 ${round}차`;
   const [data, setData] = useState<EduData | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await apiFetchAuth("/edu-eval/responses");
+      const res = await apiFetchAuth(`/edu-eval/responses?round=${round}`);
       if (!res.ok) throw new Error();
-      setData(await res.json());
+      const result: EduData = await res.json();
+      if (result.round !== round || !Array.isArray(result.responses)) throw new Error();
+      setData(result);
     } catch {
-      setError("교육평가 결과를 불러오는데 실패했습니다.");
+      setData(null);
+      setError(`${round}차 조사 결과를 불러오지 못했습니다.`);
     } finally {
       setLoading(false);
     }
-  }
+  }, [round]);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   const total = data?.responses.length ?? 0;
 
@@ -87,12 +100,9 @@ export function EduEvalResults() {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
           </svg>
           <GraduationCap className="w-5 h-5 text-primary" />
-          <h3 className="font-semibold text-lg">{data?.title ?? "교육 만족도 조사"}</h3>
-          <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-primary/10 text-primary">
-            디스코드 /교육평가
-          </span>
+          <h3 className="font-semibold text-lg">{title}</h3>
           <span className="text-sm text-muted-foreground">
-            {loading && !data ? "불러오는 중..." : `응답 ${total}명`}
+            {data ? `응답 ${total}명` : loading && "불러오는 중..."}
           </span>
         </button>
         <div className="flex items-center gap-2">

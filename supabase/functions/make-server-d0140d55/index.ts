@@ -1672,8 +1672,14 @@ app.get("/make-server-d0140d55/review/edu-survey/export", async (c) => {
 
 // ============ EDU Evaluation (peer review page → 교육평가) ============
 
-const EDU_EVAL_ROUND = "4기";
 const EDU_EVAL_TITLE = "KHUX 4기 교육 만족도 조사";
+
+function getEduEvalRound(round = "1") {
+  // Unversioned links and forms kept open before round two belong to the first survey.
+  if (round === "1") return { round, title: EDU_EVAL_TITLE, prefix: "edu_eval:4기:" };
+  if (round === "2") return { round, title: EDU_EVAL_TITLE + " 2차", prefix: "edu_eval:4기-2차:" };
+  return null;
+}
 
 const EDU_EVAL_QUESTIONS = [
   {
@@ -1758,9 +1764,10 @@ app.post("/make-server-d0140d55/discord/interactions", async (c) => {
   }
 });
 
-function eduEvalQuestionsPayload() {
+function eduEvalQuestionsPayload({ round, title }: { round: string; title: string }) {
   return {
-    title: EDU_EVAL_TITLE,
+    round,
+    title,
     questions: EDU_EVAL_QUESTIONS.map(({ id, desc, options }) => ({ id, desc, options })),
     comment_question: { desc: EDU_EVAL_COMMENT.desc, hint: EDU_EVAL_COMMENT.hint, min_length: EDU_EVAL_COMMENT.min_length },
   };
@@ -1771,8 +1778,10 @@ app.get("/make-server-d0140d55/edu-eval/me", async (c) => {
   try {
     const user = await getReviewUser(c.req.header("x-review-token"));
     if (!user) return c.json({ error: "Not authenticated" }, 401);
-    const response = await kv.get(`edu_eval:${EDU_EVAL_ROUND}:${user.discord_id}`);
-    return c.json({ ...eduEvalQuestionsPayload(), response: response ?? null });
+    const round = getEduEvalRound(c.req.query("round"));
+    if (!round) return c.json({ error: "존재하지 않는 교육평가 회차입니다." }, 400);
+    const response = await kv.get(round.prefix + user.discord_id);
+    return c.json({ ...eduEvalQuestionsPayload(round), response: response ?? null });
   } catch (error) {
     console.log(`Error getting edu eval: ${error}`);
     return c.json({ error: "Failed to get edu eval" }, 500);
@@ -1784,8 +1793,16 @@ app.post("/make-server-d0140d55/edu-eval/me", async (c) => {
   try {
     const user = await getReviewUser(c.req.header("x-review-token"));
     if (!user) return c.json({ error: "Not authenticated" }, 401);
+    const round = getEduEvalRound(c.req.query("round"));
+    if (!round) return c.json({ error: "존재하지 않는 교육평가 회차입니다." }, 400);
 
-    const { answers, comment } = await c.req.json();
+    const body = await c.req.json();
+    if ((body?.round ?? "1") !== round.round) {
+      return c.json({ error: "설문 회차가 일치하지 않습니다." }, 400);
+    }
+    // A legacy server rejects this envelope because it expects top-level answers.
+    const response = round.round === "2" ? body.response : body;
+    const { answers, comment } = response ?? {};
     const validAnswers = Array.isArray(answers)
       && answers.length === EDU_EVAL_QUESTIONS.length
       && answers.every((a: any, i: number) =>
@@ -1796,7 +1813,7 @@ app.post("/make-server-d0140d55/edu-eval/me", async (c) => {
       return c.json({ error: `의견을 ${EDU_EVAL_COMMENT.min_length}자 이상 작성해주세요.` }, 400);
     }
 
-    await kv.set(`edu_eval:${EDU_EVAL_ROUND}:${user.discord_id}`, {
+    await kv.set(round.prefix + user.discord_id, {
       respondent_id: user.discord_id,
       respondent_name: user.display_name,
       team_name: user.team_name || "",
@@ -1804,7 +1821,7 @@ app.post("/make-server-d0140d55/edu-eval/me", async (c) => {
       comment: comment.trim(),
       submitted_at: new Date().toISOString(),
     });
-    return c.json({ success: true });
+    return c.json({ success: true, round: round.round });
   } catch (error) {
     console.log(`Error submitting edu eval: ${error}`);
     return c.json({ error: "Failed to submit edu eval" }, 500);
@@ -1818,10 +1835,12 @@ app.get("/make-server-d0140d55/edu-eval/responses", async (c) => {
     const { data: { user } } = await supabase.auth.getUser(adminToken);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
 
-    const rows = await kv.getByPrefix(`edu_eval:${EDU_EVAL_ROUND}:`);
+    const round = getEduEvalRound(c.req.query("round"));
+    if (!round) return c.json({ error: "존재하지 않는 교육평가 회차입니다." }, 400);
+    const rows = await kv.getByPrefix(round.prefix);
     rows.sort((a: any, b: any) => new Date(a.submitted_at).getTime() - new Date(b.submitted_at).getTime());
 
-    return c.json({ ...eduEvalQuestionsPayload(), responses: rows });
+    return c.json({ ...eduEvalQuestionsPayload(round), responses: rows });
   } catch (error) {
     console.log(`Error listing edu eval responses: ${error}`);
     return c.json({ error: "Failed to list responses" }, 500);

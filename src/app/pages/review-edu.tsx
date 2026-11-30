@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { ArrowLeft, Send, Check, GraduationCap } from "lucide-react";
 import { useReviewUser, reviewApiFetch } from "../../utils/review-auth";
 
@@ -16,7 +16,17 @@ interface CommentQuestion {
 }
 
 export function ReviewEdu() {
+  const [params] = useSearchParams();
+  const round = params.get("round") ?? "1";
+  if (round !== "1" && round !== "2") {
+    return <main className="p-8 text-center">존재하지 않는 조사 회차입니다. <Link to="/review" className="underline">리뷰 목록</Link></main>;
+  }
+  return <EduForm key={round} round={round} />;
+}
+
+function EduForm({ round }: { round: "1" | "2" }) {
   const navigate = useNavigate();
+  const endpoint = `/edu-eval/me?round=${round}`;
 
   const { user, loading: authLoading } = useReviewUser();
   const [title, setTitle] = useState("");
@@ -31,17 +41,22 @@ export function ReviewEdu() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate(`/review/login?redirect=${encodeURIComponent("/review/edu")}`);
+      navigate(`/review/login?redirect=${encodeURIComponent(`/review/edu?round=${round}`)}`, { replace: true });
     }
-  }, [user, authLoading, navigate]);
+  }, [user, authLoading, navigate, round]);
 
   useEffect(() => {
     if (!user) return;
 
-    reviewApiFetch("/edu-eval/me")
+    const controller = new AbortController();
+    reviewApiFetch(endpoint, { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error("교육평가를 불러오지 못했습니다.");
         const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (data.round !== round && !(round === "1" && data.round === undefined)) {
+          throw new Error(`${round}차 조사를 불러올 수 없습니다. 잠시 후 다시 시도해주세요.`);
+        }
         setTitle(data.title);
         setQuestions(data.questions);
         setCommentQuestion(data.comment_question);
@@ -52,9 +67,16 @@ export function ReviewEdu() {
           setAnswers(new Array(data.questions.length).fill(null));
         }
       })
-      .catch(() => setError("데이터를 불러오는데 실패했습니다."))
-      .finally(() => setLoading(false));
-  }, [user]);
+      .catch((err) => { if (!controller.signal.aborted) setError(err.message || "교육평가를 불러오지 못했습니다."); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [user, endpoint, round]);
+
+  useEffect(() => {
+    if (!submitted) return;
+    const timeout = window.setTimeout(() => navigate("/review?list=1"), 1500);
+    return () => window.clearTimeout(timeout);
+  }, [submitted, navigate]);
 
   if (authLoading || loading) {
     return (
@@ -65,6 +87,9 @@ export function ReviewEdu() {
   }
 
   if (!user) return null;
+  if (!commentQuestion || !questions.length) {
+    return <main className="p-8 text-center"><p role="alert">{error || "교육평가를 불러오지 못했습니다."}</p><Link to="/review" className="underline">리뷰 목록으로</Link></main>;
+  }
 
   const minLength = commentQuestion?.min_length ?? 50;
   const commentLength = comment.trim().length;
@@ -84,10 +109,11 @@ export function ReviewEdu() {
     setError("");
 
     try {
-      const res = await reviewApiFetch("/edu-eval/me", {
+      const res = await reviewApiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ answers, comment }),
+        // A server that only knows the first survey rejects this round-two envelope.
+        body: JSON.stringify(round === "2" ? { round, response: { answers, comment } } : { answers, comment }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -95,7 +121,6 @@ export function ReviewEdu() {
       }
 
       setSubmitted(true);
-      setTimeout(() => navigate("/review?list=1"), 1500);
     } catch (err: any) {
       setError(err.message || "제출에 실패했습니다.");
     } finally {
@@ -130,7 +155,7 @@ export function ReviewEdu() {
             돌아가기
           </button>
           <div className="border-l border-border pl-4">
-            <p className="font-medium">교육평가</p>
+            <p className="font-medium">교육평가 {round}차</p>
             <p className="text-sm text-foreground/60">{title}</p>
           </div>
         </div>
