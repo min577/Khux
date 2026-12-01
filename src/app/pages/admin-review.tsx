@@ -3,6 +3,7 @@ import { useNavigate, Link } from "react-router";
 import { ArrowLeft, Download, StopCircle, RefreshCw, Check, X, Play, Lock, Users, Plus, Trash2, Crown, GraduationCap } from "lucide-react";
 import { supabase, apiFetchAuth, API_BASE_URL } from "../../utils/supabase-client";
 import { publicAnonKey } from "/utils/supabase/info";
+import { EduEvalResults } from "../components/review/edu-eval-results";
 
 interface SessionMember {
   discord_id: string;
@@ -16,6 +17,7 @@ interface ReviewSession {
   team: string;
   team_name: string;
   active: boolean;
+  archived_at?: string | null;
   started_at: string;
   members: SessionMember[];
 }
@@ -42,6 +44,10 @@ const PROJECT_TEAM_PRESETS: { key: string; name: string; members: string[] }[] =
 export function AdminReview() {
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<ReviewSession[]>([]);
+  const [showArchive, setShowArchive] = useState(false);
+  const currentSessions = sessions.filter((s) => !s.archived_at);
+  const endedSessions = currentSessions.filter((s) => !s.active);
+  const visibleSessions = showArchive ? sessions.filter((s) => s.archived_at) : currentSessions;
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
   const [statusData, setStatusData] = useState<MemberStatus[]>([]);
   const [loading, setLoading] = useState(true);
@@ -383,7 +389,7 @@ export function AdminReview() {
   }
 
   async function deleteBatchByTitle(title: string) {
-    const batch = sessions.filter((s) => s.title === title);
+    const batch = currentSessions.filter((s) => s.title === title);
     if (batch.length === 0) return;
     const list = batch.map((s) => `• ${s.team_name}`).join("\n");
     if (!confirm(`"${title}" 회차 전체(${batch.length}개 세션)를 삭제하시겠습니까?\n관련된 모든 리뷰 데이터도 함께 삭제됩니다.\n\n${list}`)) return;
@@ -413,14 +419,14 @@ export function AdminReview() {
   }
 
   async function deleteAllSessions() {
-    if (sessions.length === 0) return;
-    if (!confirm(`전체 세션 ${sessions.length}개를 모두 삭제하시겠습니까?\n진행 중인 세션을 포함한 모든 회차와 관련 리뷰 데이터가 영구 삭제됩니다.`)) return;
+    if (currentSessions.length === 0) return;
+    if (!confirm(`현재 목록의 세션 ${currentSessions.length}개를 모두 삭제하시겠습니까?\n이 세션과 관련 리뷰 데이터가 영구 삭제됩니다.`)) return;
     if (!confirm(`정말로 전체 삭제할까요? 이 작업은 되돌릴 수 없습니다.`)) return;
 
     setDeletingAll(true);
     const failed: string[] = [];
     try {
-      for (const sess of [...sessions]) {
+      for (const sess of currentSessions) {
         try {
           const res = await apiFetchAuth(`/review/sessions/${sess.id}`, { method: "DELETE" });
           if (!res.ok) failed.push(`${sess.title}/${sess.team_name}`);
@@ -432,7 +438,7 @@ export function AdminReview() {
       setStatusData([]);
       await fetchSessions();
       if (failed.length > 0) {
-        alert(`${sessions.length - failed.length}개 삭제 완료. 실패: ${failed.join(", ")}`);
+        alert(`${currentSessions.length - failed.length}개 삭제 완료. 실패: ${failed.join(", ")}`);
       }
     } finally {
       setDeletingAll(false);
@@ -440,7 +446,7 @@ export function AdminReview() {
   }
 
   async function deleteEndedSessions() {
-    const ended = sessions.filter((s) => !s.active);
+    const ended = endedSessions;
     if (ended.length === 0) {
       alert("종료된 세션이 없습니다.");
       return;
@@ -519,7 +525,7 @@ export function AdminReview() {
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
-            <h1 className="font-bold">피어리뷰 관리</h1>
+            <h1 className="font-bold">{showArchive ? "피어리뷰 보관함" : "피어리뷰 관리"}</h1>
           </div>
           <button
             onClick={fetchSessions}
@@ -533,7 +539,7 @@ export function AdminReview() {
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
         {/* Action buttons */}
-        {!showStartForm && !showCustomForm && (
+        {!showArchive && !showStartForm && !showCustomForm && (
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
@@ -559,7 +565,7 @@ export function AdminReview() {
                 title="모든 세션의 공통/리더 리뷰를 각각 통합 CSV 2개로 다운로드"
               >
                 <Download className="w-4 h-4" />
-                {exportingAll ? "다운로드 중..." : "전체 통합 CSV 다운로드"}
+                {exportingAll ? "다운로드 중..." : "전체 통합 CSV (보관함 포함)"}
               </button>
               <button
                 onClick={() => exportEduSurvey(null)}
@@ -568,30 +574,30 @@ export function AdminReview() {
                 title="모든 회차의 교육만족도 조사 응답을 CSV로 다운로드"
               >
                 <GraduationCap className="w-4 h-4" />
-                {exportingSurvey === "__all__" ? "다운로드 중..." : "전체 교육만족도 CSV"}
+                {exportingSurvey === "__all__" ? "다운로드 중..." : "전체 교육만족도 CSV (보관함 포함)"}
               </button>
               <button
                 onClick={deleteAllSessions}
-                disabled={deletingAll || sessions.length === 0}
+                disabled={deletingAll || currentSessions.length === 0}
                 className="flex items-center justify-center gap-2 py-3 border border-destructive/30 text-destructive bg-card rounded-xl font-medium hover:bg-destructive/10 transition-colors disabled:opacity-50"
-                title="진행 중인 세션 포함 전체 회차/세션과 리뷰 데이터를 모두 삭제"
+                title="현재 목록의 세션과 관련 리뷰 데이터 삭제"
               >
                 <Trash2 className="w-4 h-4" />
                 {deletingAll
                   ? "삭제 중..."
-                  : `전체 세션 삭제 (${sessions.length})`}
+                  : `현재 목록 전체 삭제 (${currentSessions.length})`}
               </button>
             </div>
             <button
               onClick={deleteEndedSessions}
-              disabled={deletingEnded || sessions.filter((s) => !s.active).length === 0}
+              disabled={deletingEnded || endedSessions.length === 0}
               className="w-full flex items-center justify-center gap-2 py-2.5 border border-border text-muted-foreground bg-card rounded-xl text-sm hover:bg-accent transition-colors disabled:opacity-50"
               title="종료된 세션과 관련 리뷰 데이터만 삭제"
             >
               <Trash2 className="w-4 h-4" />
               {deletingEnded
                 ? "삭제 중..."
-                : `종료된 세션만 삭제 (${sessions.filter((s) => !s.active).length})`}
+                : `현재 목록의 종료 세션 삭제 (${endedSessions.length})`}
             </button>
           </div>
         )}
@@ -831,14 +837,26 @@ export function AdminReview() {
         )}
 
         {/* Session List */}
-        {sessions.length === 0 ? (
+        {!showStartForm && !showCustomForm && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowArchive(!showArchive);
+              setSelectedSession(null);
+            }}
+            className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-accent"
+          >
+            {showArchive ? "현재 회차 보기" : "보관함 보기"}
+          </button>
+        )}
+        {visibleSessions.length === 0 ? (
           <div className="text-center py-16">
-            <p className="text-muted-foreground">리뷰 세션이 없습니다.</p>
+            <p className="text-muted-foreground">{showArchive ? "보관된 피어리뷰가 없습니다." : "현재 피어리뷰가 없습니다."}</p>
           </div>
         ) : (
           <div className="space-y-8">
             {Array.from(
-              sessions.reduce((map, s) => {
+              visibleSessions.reduce((map, s) => {
                 const arr = map.get(s.title) ?? [];
                 arr.push(s);
                 map.set(s.title, arr);
@@ -879,7 +897,7 @@ export function AdminReview() {
                         <GraduationCap className="w-3.5 h-3.5" />
                         {exportingSurvey === title ? "다운로드 중..." : "교육만족도 CSV"}
                       </button>
-                      <button
+                      {!showArchive && <button
                         onClick={() => deleteBatchByTitle(title)}
                         disabled={deletingBatch === title}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-destructive/30 text-destructive bg-card rounded-lg hover:bg-destructive/10 transition-colors disabled:opacity-50"
@@ -887,7 +905,7 @@ export function AdminReview() {
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         {deletingBatch === title ? "삭제 중..." : "회차 전체 삭제"}
-                      </button>
+                      </button>}
                     </div>
                   </div>
 
@@ -948,13 +966,13 @@ export function AdminReview() {
                         <StopCircle className="w-4 h-4" />
                       </button>
                     )}
-                    <button
+                    {!showArchive && <button
                       onClick={() => deleteSession(sess.id, sess.title)}
                       className="p-1.5 text-destructive hover:text-destructive/80 transition-colors"
                       title="세션 삭제"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </button>}
                   </div>
                 </div>
 
@@ -1019,6 +1037,7 @@ export function AdminReview() {
             })}
           </div>
         )}
+        <EduEvalResults key={showArchive ? "1" : "2"} round={showArchive ? "1" : "2"} />
       </div>
     </div>
   );

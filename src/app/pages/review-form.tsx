@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Send, Check, Crown } from "lucide-react";
 import { useReviewUser, reviewApiFetch } from "../../utils/review-auth";
 import { ScoreSelector } from "../components/review/score-selector";
@@ -12,15 +12,20 @@ interface Criterion {
 interface SessionData {
   id: string;
   title: string;
+  active: boolean;
+  archived_at?: string | null;
   members: { discord_id: string; display_name: string; is_leader: boolean }[];
   criteria: Criterion[];
   leader_criteria: Criterion[];
 }
 
 export function ReviewForm() {
-  const navigate = useNavigate();
   const { sessionId, targetId } = useParams();
+  return <MemberReviewForm key={`${sessionId}/${targetId}`} sessionId={sessionId!} targetId={targetId!} />;
+}
 
+function MemberReviewForm({ sessionId, targetId }: { sessionId: string; targetId: string }) {
+  const navigate = useNavigate();
   const { user, loading: authLoading } = useReviewUser();
   const [session, setSession] = useState<SessionData | null>(null);
   const [commonScores, setCommonScores] = useState<(number | null)[]>([]);
@@ -43,8 +48,21 @@ export function ReviewForm() {
     async function fetchData() {
       try {
         const sessionRes = await reviewApiFetch(`/review/sessions/${sessionId}`);
+        if (sessionRes.status === 404 || sessionRes.status === 410) {
+          setError("현재 작성할 수 없는 피어리뷰입니다.");
+          return;
+        }
         if (!sessionRes.ok) throw new Error("Session not found");
         const { session: sess } = await sessionRes.json();
+        if (!sess.active || sess.archived_at) {
+          setError("이 피어리뷰는 종료되었습니다.");
+          return;
+        }
+        const hasMember = (id: string) => sess.members.some((member: { discord_id: string }) => member.discord_id === id);
+        if (targetId === user!.discord_id || !hasMember(user!.discord_id) || !hasMember(targetId)) {
+          setError("이 리뷰에 배정된 평가 대상을 확인해주세요.");
+          return;
+        }
         setSession(sess);
 
         setCommonScores(new Array(sess.criteria.length).fill(null));
@@ -82,7 +100,15 @@ export function ReviewForm() {
     );
   }
 
-  if (!user || !session) return null;
+  if (!user) return null;
+  if (!session) {
+    return (
+      <main className="p-8 text-center space-y-3">
+        <p role="alert">{error || "피어리뷰를 열 수 없습니다."}</p>
+        <Link to="/review" className="underline">진행 중인 리뷰 보기</Link>
+      </main>
+    );
+  }
 
   const target = session.members.find((m) => m.discord_id === targetId);
   const isLeader = target?.is_leader ?? false;
@@ -115,6 +141,11 @@ export function ReviewForm() {
         }),
       });
       if (!commonRes.ok) {
+        if (commonRes.status === 404 || commonRes.status === 410) {
+          setSession(null);
+          setError("이 피어리뷰는 종료되었습니다.");
+          return;
+        }
         const data = await commonRes.json().catch(() => ({}));
         throw new Error(data.error || "공통 리뷰 제출 실패");
       }
@@ -130,6 +161,11 @@ export function ReviewForm() {
           }),
         });
         if (!leaderRes.ok) {
+          if (leaderRes.status === 404 || leaderRes.status === 410) {
+            setSession(null);
+            setError("이 피어리뷰는 종료되었습니다.");
+            return;
+          }
           const data = await leaderRes.json().catch(() => ({}));
           throw new Error(data.error || "리더 평가 제출 실패");
         }

@@ -1042,6 +1042,10 @@ const EDU_SURVEY_COMMENT = {
   min_length: 50,
 };
 
+function isReviewSessionOpen(session: { active?: boolean; archived_at?: string | null } | null) {
+  return Boolean(session?.active && !session.archived_at);
+}
+
 // Edu survey responses are stored per session (edu_survey:{sessionId}:{discordId}),
 // but a member answers once per 회차 (sessions sharing the same title).
 async function getSameTitleSessions(title: string) {
@@ -1228,7 +1232,7 @@ app.get("/make-server-d0140d55/review/sessions", async (c) => {
   try {
     const sessions = await kv.getByPrefix("review_session:");
     const active = c.req.query("active");
-    const filtered = active === "true" ? sessions.filter((s: any) => s.active) : sessions;
+    const filtered = active === "true" ? sessions.filter(isReviewSessionOpen) : sessions;
     return c.json({ sessions: filtered });
   } catch (error) {
     console.log(`Error listing sessions: ${error}`);
@@ -1264,6 +1268,7 @@ app.put("/make-server-d0140d55/review/sessions/:id", async (c) => {
     const id = c.req.param("id");
     const existing = await kv.get(`review_session:${id}`);
     if (!existing) return c.json({ error: "Session not found" }, 404);
+    if (existing.archived_at) return c.json({ error: "보관된 피어리뷰는 변경할 수 없습니다." }, 409);
 
     const updates = await c.req.json();
     const updated = { ...existing, ...updates, id };
@@ -1290,6 +1295,7 @@ app.delete("/make-server-d0140d55/review/sessions/:id", async (c) => {
     const id = c.req.param("id");
     const session = await kv.get(`review_session:${id}`);
     if (!session) return c.json({ error: "Session not found" }, 404);
+    if (session.archived_at) return c.json({ error: "보관된 피어리뷰는 변경할 수 없습니다." }, 409);
 
     const reviews = await kv.getByPrefixWithKeys(`review:${id}:`);
     const leaderReviews = await kv.getByPrefixWithKeys(`leader_review:${id}:`);
@@ -1319,7 +1325,7 @@ app.post("/make-server-d0140d55/review/sessions/:id/reviews", async (c) => {
 
     const sessionId = c.req.param("id");
     const session = await kv.get(`review_session:${sessionId}`);
-    if (!session || !session.active) return c.json({ error: "No active session" }, 404);
+    if (!isReviewSessionOpen(session)) return c.json({ error: "No active session" }, 404);
 
     const { target_discord_id, scores, comment } = await c.req.json();
     if (!target_discord_id || !scores || scores.length !== 3) {
@@ -1357,7 +1363,7 @@ app.post("/make-server-d0140d55/review/sessions/:id/leader-reviews", async (c) =
 
     const sessionId = c.req.param("id");
     const session = await kv.get(`review_session:${sessionId}`);
-    if (!session || !session.active) return c.json({ error: "No active session" }, 404);
+    if (!isReviewSessionOpen(session)) return c.json({ error: "No active session" }, 404);
 
     const { target_discord_id, scores, comment } = await c.req.json();
     if (!target_discord_id || !scores || scores.length !== 3) {
@@ -1420,10 +1426,9 @@ app.get("/make-server-d0140d55/review/sessions/:id/status", async (c) => {
     const members = session.members || [];
     const leaders = members.filter((m: any) => m.is_leader);
 
-    const surveyDoneIds = new Set(
-      (await findEduSurveyResponses(await getSameTitleSessions(session.title)))
-        .map((r) => r.value.respondent_id)
-    );
+    const related = (await getSameTitleSessions(session.title))
+      .filter((s: any) => Boolean(s.archived_at) === Boolean(session.archived_at));
+    const surveyDoneIds = new Set((await findEduSurveyResponses(related)).map((r) => r.value.respondent_id));
 
     const status = members.map((member: any) => {
       const otherMembers = members.filter((m: any) => m.discord_id !== member.discord_id);
@@ -1565,7 +1570,9 @@ app.get("/make-server-d0140d55/review/sessions/:id/edu-survey", async (c) => {
     const session = await kv.get(`review_session:${c.req.param("id")}`);
     if (!session) return c.json({ error: "Session not found" }, 404);
 
-    const responses = await findEduSurveyResponses(await getSameTitleSessions(session.title));
+    if (!isReviewSessionOpen(session)) return c.json({ error: "종료된 피어리뷰 회차입니다." }, 410);
+    const related = (await getSameTitleSessions(session.title)).filter(isReviewSessionOpen);
+    const responses = await findEduSurveyResponses(related);
     const mine = responses.find((r) => r.value.respondent_id === user.discord_id);
 
     return c.json({
@@ -1587,7 +1594,7 @@ app.post("/make-server-d0140d55/review/sessions/:id/edu-survey", async (c) => {
 
     const sessionId = c.req.param("id");
     const session = await kv.get(`review_session:${sessionId}`);
-    if (!session || !session.active) return c.json({ error: "No active session" }, 404);
+    if (!isReviewSessionOpen(session)) return c.json({ error: "No active session" }, 404);
     if (!session.members?.some((m: any) => m.discord_id === user.discord_id)) {
       return c.json({ error: "Not a member of this session" }, 403);
     }
@@ -1606,7 +1613,8 @@ app.post("/make-server-d0140d55/review/sessions/:id/edu-survey", async (c) => {
     }
 
     // Overwrite an existing response in the same 회차 instead of creating a duplicate
-    const responses = await findEduSurveyResponses(await getSameTitleSessions(session.title));
+    const related = (await getSameTitleSessions(session.title)).filter(isReviewSessionOpen);
+    const responses = await findEduSurveyResponses(related);
     const existing = responses.find((r) => r.value.respondent_id === user.discord_id);
     const key = existing?.key ?? `edu_survey:${sessionId}:${user.discord_id}`;
 
@@ -1676,8 +1684,8 @@ const EDU_EVAL_TITLE = "KHUX 4기 교육 만족도 조사";
 
 function getEduEvalRound(round = "1") {
   // Unversioned links and forms kept open before round two belong to the first survey.
-  if (round === "1") return { round, title: EDU_EVAL_TITLE, prefix: "edu_eval:4기:" };
-  if (round === "2") return { round, title: EDU_EVAL_TITLE + " 2차", prefix: "edu_eval:4기-2차:" };
+  if (round === "1") return { round, title: EDU_EVAL_TITLE, prefix: "edu_eval:4기:", archived: true };
+  if (round === "2") return { round, title: EDU_EVAL_TITLE + " 2차", prefix: "edu_eval:4기-2차:", archived: false };
   return null;
 }
 
@@ -1764,10 +1772,11 @@ app.post("/make-server-d0140d55/discord/interactions", async (c) => {
   }
 });
 
-function eduEvalQuestionsPayload({ round, title }: { round: string; title: string }) {
+function eduEvalQuestionsPayload({ round, title, archived }: { round: string; title: string; archived: boolean }) {
   return {
     round,
     title,
+    archived,
     questions: EDU_EVAL_QUESTIONS.map(({ id, desc, options }) => ({ id, desc, options })),
     comment_question: { desc: EDU_EVAL_COMMENT.desc, hint: EDU_EVAL_COMMENT.hint, min_length: EDU_EVAL_COMMENT.min_length },
   };
@@ -1780,6 +1789,7 @@ app.get("/make-server-d0140d55/edu-eval/me", async (c) => {
     if (!user) return c.json({ error: "Not authenticated" }, 401);
     const round = getEduEvalRound(c.req.query("round"));
     if (!round) return c.json({ error: "존재하지 않는 교육평가 회차입니다." }, 400);
+    if (round.archived) return c.json({ round: round.round, archived: true, error: "보관된 교육평가입니다." }, 410);
     const response = await kv.get(round.prefix + user.discord_id);
     return c.json({ ...eduEvalQuestionsPayload(round), response: response ?? null });
   } catch (error) {
@@ -1795,6 +1805,7 @@ app.post("/make-server-d0140d55/edu-eval/me", async (c) => {
     if (!user) return c.json({ error: "Not authenticated" }, 401);
     const round = getEduEvalRound(c.req.query("round"));
     if (!round) return c.json({ error: "존재하지 않는 교육평가 회차입니다." }, 400);
+    if (round.archived) return c.json({ round: round.round, archived: true, error: "보관된 교육평가입니다." }, 410);
 
     const body = await c.req.json();
     if ((body?.round ?? "1") !== round.round) {
@@ -1861,6 +1872,7 @@ app.get("/make-server-d0140d55/review/bot/status/:team/:month", async (c) => {
     const sessionId = `${team}_${month}`;
     const session = await kv.get(`review_session:${sessionId}`);
     if (!session) return c.json({ error: "Session not found" }, 404);
+    if (!isReviewSessionOpen(session)) return c.json({ session_id: sessionId, incomplete: [] });
 
     const allReviews = await kv.getByPrefixWithKeys(`review:${sessionId}:`);
     const allLeaderReviews = await kv.getByPrefixWithKeys(`leader_review:${sessionId}:`);
@@ -1905,6 +1917,7 @@ app.post("/make-server-d0140d55/review/sessions/:id/remind", async (c) => {
     const sessionId = c.req.param("id");
     const session = await kv.get(`review_session:${sessionId}`);
     if (!session) return c.json({ error: "Session not found" }, 404);
+    if (!isReviewSessionOpen(session)) return c.json({ error: "종료된 피어리뷰에는 알림을 보낼 수 없습니다." }, 409);
 
     const botToken = Deno.env.get("DISCORD_BOT_TOKEN");
     if (!botToken) return c.json({ error: "Bot token not configured" }, 500);

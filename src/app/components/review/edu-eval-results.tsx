@@ -49,16 +49,7 @@ function downloadCsv(data: EduData) {
   URL.revokeObjectURL(a.href);
 }
 
-export function EduEvalResults() {
-  return (
-    <>
-      <EduRoundResults key="2" round="2" />
-      <EduRoundResults key="1" round="1" />
-    </>
-  );
-}
-
-function EduRoundResults({ round }: { round: EduData["round"] }) {
+export function EduEvalResults({ round }: { round: EduData["round"] }) {
   const title = `KHUX 4기 교육 만족도 조사 ${round}차`;
   const [data, setData] = useState<EduData | null>(null);
   const [error, setError] = useState("");

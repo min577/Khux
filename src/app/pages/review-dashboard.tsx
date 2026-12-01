@@ -17,6 +17,7 @@ interface ReviewSession {
   team: string;
   team_name: string;
   active: boolean;
+  archived_at?: string | null;
   members: SessionMember[];
 }
 
@@ -29,8 +30,6 @@ interface SessionProgress {
   total: number;
 }
 
-const eduRounds = ["2", "1"] as const;
-
 export function ReviewDashboard() {
   const navigate = useNavigate();
   const { user, loading: authLoading, logout } = useReviewUser();
@@ -39,7 +38,7 @@ export function ReviewDashboard() {
   const [myReviews, setMyReviews] = useState<MyReview[]>([]);
   const [myLeaderReviews, setMyLeaderReviews] = useState<MyReview[]>([]);
   const [sessionProgress, setSessionProgress] = useState<Record<string, SessionProgress>>({});
-  const [eduDone, setEduDone] = useState<Record<string, boolean | null>>({});
+  const [eduDone, setEduDone] = useState<boolean | null>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -52,22 +51,16 @@ export function ReviewDashboard() {
   useEffect(() => {
     if (!user) return;
     const controller = new AbortController();
-    Promise.all(eduRounds.map(async (round) => {
+    async function fetchEduStatus() {
       try {
-        const res = await reviewApiFetch(`/edu-eval/me?round=${round}`, { signal: controller.signal });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.round === round || (round === "1" && data.round === undefined)) {
-            return [round, Boolean(data.response)] as const;
-          }
-        }
+        const res = await reviewApiFetch("/edu-eval/me?round=2", { signal: controller.signal });
+        const data = res.ok ? await res.json() : null;
+        if (!controller.signal.aborted) setEduDone(data?.round === "2" ? Boolean(data.response) : null);
       } catch {
-        // Other rounds and peer reviews can still be opened independently.
+        if (!controller.signal.aborted) setEduDone(null);
       }
-      return [round, null] as const;
-    })).then((entries) => {
-      if (!controller.signal.aborted) setEduDone(Object.fromEntries(entries));
-    });
+    }
+    fetchEduStatus();
     return () => controller.abort();
   }, [user]);
 
@@ -82,7 +75,7 @@ export function ReviewDashboard() {
         const { sessions } = await sessionsRes.json();
 
         const mine = sessions.filter((s: ReviewSession) =>
-          s.members?.some((m) => m.discord_id === user!.discord_id)
+          s.active && !s.archived_at && s.members?.some((m) => m.discord_id === user!.discord_id)
         );
         setMySessions(mine);
 
@@ -245,31 +238,28 @@ export function ReviewDashboard() {
               );
             })}
 
-            {eduRounds.map((round) => (
-              <Link
-                key={round}
-                to={`/review/edu?round=${round}`}
-                className={`w-full flex items-center justify-between p-4 bg-card border rounded-xl hover:bg-accent/50 transition-all text-left ${
-                  eduDone[round] ? "border-green-500/40 bg-green-50/40" : "border-border hover:border-primary/40"
-                }`}
-              >
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <GraduationCap className="w-4 h-4 text-primary" />
-                    <p className="font-medium">KHUX 4기 교육 만족도 조사 {round}차</p>
-                    {eduDone[round] && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 bg-green-100 text-green-700 rounded-full">
-                        <Check className="w-3 h-3" /> 완료
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-foreground/60 mt-0.5">
-                    5문항{eduDone[round] === false && " · 미제출"}{eduDone[round] === null && " · 제출 상태를 확인할 수 없습니다"}
-                  </p>
+            <Link
+              to="/review/edu?round=2"
+              className={`w-full flex items-center justify-between p-4 bg-card border rounded-xl hover:bg-accent/50 transition-all text-left ${
+                eduDone ? "border-green-500/40 bg-green-50/40" : "border-border hover:border-primary/40"
+              }`}
+            >
+              <div className="flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <GraduationCap className="w-4 h-4 text-primary" />
+                  <p className="font-medium">KHUX 4기 교육 만족도 조사 2차</p>
+                  {eduDone && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 bg-green-100 text-green-700 rounded-full">
+                      <Check className="w-3 h-3" /> 완료
+                    </span>
+                  )}
                 </div>
-                <ChevronRight className="w-5 h-5 text-foreground/60 flex-shrink-0" />
-              </Link>
-            ))}
+                <p className="text-sm text-foreground/60 mt-0.5">
+                  5문항{eduDone === false && " · 미제출"}{eduDone === null && " · 제출 상태를 확인할 수 없습니다"}
+                </p>
+              </div>
+              <ChevronRight className="w-5 h-5 text-foreground/60 flex-shrink-0" />
+            </Link>
           </div>
         )}
 

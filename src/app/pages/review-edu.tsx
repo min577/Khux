@@ -18,15 +18,18 @@ interface CommentQuestion {
 export function ReviewEdu() {
   const [params] = useSearchParams();
   const round = params.get("round") ?? "1";
-  if (round !== "1" && round !== "2") {
-    return <main className="p-8 text-center">존재하지 않는 조사 회차입니다. <Link to="/review" className="underline">리뷰 목록</Link></main>;
-  }
-  return <EduForm key={round} round={round} />;
+  if (round === "2") return <EduForm />;
+  return (
+    <main className="p-8 text-center space-y-3">
+      <p>{round === "1" ? "KHUX 4기 교육 만족도 조사 1차가 종료되었습니다." : "존재하지 않는 조사 회차입니다."}</p>
+      <Link to="/review" className="underline">진행 중인 리뷰 보기</Link>
+    </main>
+  );
 }
 
-function EduForm({ round }: { round: "1" | "2" }) {
+function EduForm() {
   const navigate = useNavigate();
-  const endpoint = `/edu-eval/me?round=${round}`;
+  const endpoint = "/edu-eval/me?round=2";
 
   const { user, loading: authLoading } = useReviewUser();
   const [title, setTitle] = useState("");
@@ -41,9 +44,9 @@ function EduForm({ round }: { round: "1" | "2" }) {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate(`/review/login?redirect=${encodeURIComponent(`/review/edu?round=${round}`)}`, { replace: true });
+      navigate(`/review/login?redirect=${encodeURIComponent("/review/edu?round=2")}`, { replace: true });
     }
-  }, [user, authLoading, navigate, round]);
+  }, [user, authLoading, navigate]);
 
   useEffect(() => {
     if (!user) return;
@@ -54,8 +57,8 @@ function EduForm({ round }: { round: "1" | "2" }) {
         if (!res.ok) throw new Error("교육평가를 불러오지 못했습니다.");
         const data = await res.json();
         if (controller.signal.aborted) return;
-        if (data.round !== round && !(round === "1" && data.round === undefined)) {
-          throw new Error(`${round}차 조사를 불러올 수 없습니다. 잠시 후 다시 시도해주세요.`);
+        if (data.round !== "2") {
+          throw new Error("2차 조사를 불러올 수 없습니다. 잠시 후 다시 시도해주세요.");
         }
         setTitle(data.title);
         setQuestions(data.questions);
@@ -70,7 +73,7 @@ function EduForm({ round }: { round: "1" | "2" }) {
       .catch((err) => { if (!controller.signal.aborted) setError(err.message || "교육평가를 불러오지 못했습니다."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [user, endpoint, round]);
+  }, [user, endpoint]);
 
   useEffect(() => {
     if (!submitted) return;
@@ -113,7 +116,7 @@ function EduForm({ round }: { round: "1" | "2" }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // A server that only knows the first survey rejects this round-two envelope.
-        body: JSON.stringify(round === "2" ? { round, response: { answers, comment } } : { answers, comment }),
+        body: JSON.stringify({ round: "2", response: { answers, comment } }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -155,7 +158,7 @@ function EduForm({ round }: { round: "1" | "2" }) {
             돌아가기
           </button>
           <div className="border-l border-border pl-4">
-            <p className="font-medium">교육평가 {round}차</p>
+            <p className="font-medium">교육평가 2차</p>
             <p className="text-sm text-foreground/60">{title}</p>
           </div>
         </div>

@@ -78,6 +78,8 @@ export function AdminDashboard() {
 
   // Review management state
   const [reviewSessions, setReviewSessions] = useState<any[]>([]);
+  const [showReviewArchive, setShowReviewArchive] = useState(false);
+  const visibleReviewSessions = reviewSessions.filter((s) => Boolean(s.archived_at) === showReviewArchive);
   const [selectedReviewSession, setSelectedReviewSession] = useState<string | null>(null);
   const [reviewStatusData, setReviewStatusData] = useState<any[]>([]);
   const [reviewStatusLoading, setReviewStatusLoading] = useState(false);
@@ -449,7 +451,7 @@ export function AdminDashboard() {
   const endReviewGroup = async (title: string) => {
     if (!confirm(`"${title}" 피어리뷰를 종료하시겠습니까? 모든 팀의 세션이 종료됩니다.`)) return;
     try {
-      const sessionsToEnd = reviewSessions.filter((s) => s.title === title && s.active);
+      const sessionsToEnd = reviewSessions.filter((s) => !s.archived_at && s.title === title && s.active);
       await Promise.all(
         sessionsToEnd.map((s) =>
           apiFetchAuth(`/review/sessions/${s.id}`, {
@@ -1266,7 +1268,7 @@ export function AdminDashboard() {
           <div className="space-y-6">
             {/* Header with create button */}
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">피어리뷰 세션</h2>
+              <h2 className="text-lg font-semibold">{showReviewArchive ? "피어리뷰 보관함" : "피어리뷰 세션"}</h2>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowPinChange(!showPinChange)}
@@ -1275,7 +1277,7 @@ export function AdminDashboard() {
                   <Lock className="w-3.5 h-3.5" />
                   PIN 변경
                 </button>
-                {!showStartForm && !showCustomForm && !showBulkForm && (
+                {!showReviewArchive && !showStartForm && !showCustomForm && !showBulkForm && (
                   <>
                     <button
                       onClick={() => setShowCustomForm(true)}
@@ -1692,13 +1694,29 @@ export function AdminDashboard() {
             )}
 
             {/* Grouped Session List */}
-            {reviewSessions.length === 0 ? (
-              <div className="text-center py-12 text-muted-foreground">리뷰 세션이 없습니다.</div>
+            {!showStartForm && !showCustomForm && !showBulkForm && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowReviewArchive(!showReviewArchive);
+                  setExpandedReviewGroup(null);
+                  setExpandedReviewTeam(null);
+                  setSelectedReviewSession(null);
+                }}
+                className="px-4 py-2 text-sm border border-border rounded-lg hover:bg-accent"
+              >
+                {showReviewArchive ? "현재 회차 보기" : "보관함 보기"}
+              </button>
+            )}
+            {visibleReviewSessions.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                {showReviewArchive ? "보관된 피어리뷰가 없습니다." : "현재 피어리뷰가 없습니다."}
+              </div>
             ) : (
               (() => {
                 // Group sessions by title
                 const groups: Record<string, { title: string; active: boolean; started_at: string; sessions: any[] }> = {};
-                reviewSessions.forEach((sess) => {
+                visibleReviewSessions.forEach((sess) => {
                   const key = sess.title;
                   if (!groups[key]) {
                     groups[key] = { title: sess.title, active: sess.active, started_at: sess.started_at, sessions: [] };
@@ -1770,13 +1788,13 @@ export function AdminDashboard() {
                               <div className="px-5 pb-5 space-y-4">
                                 {/* Action buttons */}
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <button
+                                  {!sess.archived_at && <button
                                     onClick={() => sendReviewReminder(sess.id)}
                                     className="inline-flex items-center gap-1.5 px-3 py-2 text-sm bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
                                   >
                                     <Bell className="w-3.5 h-3.5" />
                                     리마인드 발송
-                                  </button>
+                                  </button>}
                                   <button
                                     onClick={() => exportReviewCsv(sess.id, "common")}
                                     className="inline-flex items-center gap-1.5 px-3 py-2 text-sm border border-border rounded-lg hover:bg-accent transition-colors"
@@ -1791,13 +1809,13 @@ export function AdminDashboard() {
                                     <Download className="w-3.5 h-3.5" />
                                     리더 평가 CSV
                                   </button>
-                                  <button
+                                  {!sess.archived_at && <button
                                     onClick={() => deleteReviewSession(sess.id, `${sess.title} — ${sess.team_name}`)}
                                     className="inline-flex items-center gap-1.5 px-3 py-2 text-sm border border-destructive/30 text-destructive bg-destructive/5 rounded-lg hover:bg-destructive/10 transition-colors ml-auto"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                     세션 삭제
-                                  </button>
+                                  </button>}
                                   {/* 세션 종료는 그룹 레벨에서 처리 */}
                                 </div>
 
@@ -1867,7 +1885,7 @@ export function AdminDashboard() {
             )}
 
             <div className="pt-2">
-              <EduEvalResults />
+              <EduEvalResults key={showReviewArchive ? "1" : "2"} round={showReviewArchive ? "1" : "2"} />
             </div>
           </div>
         )}
